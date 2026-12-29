@@ -205,7 +205,7 @@ def compile_objects(work, modern=False, ios15=False):
             text = (rt / 'stdlib/public/core' / (name + '.swift')).read_text()
             (work / (name + '.swift')).write_text(text.replace('subranges.ranges.enumerated().reversed()',
                                                                'Array(subranges.ranges.enumerated()).reversed()'))
-        run(['xcrun', 'swiftc', '-target', 'arm64-apple-macosx27.0', '-target-cpu', 'apple-a9', '-sdk', sdk, '-parse-as-library',
+        run(['xcrun', 'swiftc', '-target', 'arm64-apple-macosx26.0', '-target-cpu', 'apple-a9', '-sdk', sdk, '-parse-as-library',
              '-module-name', 'EncoreRangeSet', '-module-abi-name', 'Swift', '-O', '-wmo', '-enable-library-evolution',
              '-enable-builtin-module', '-suppress-warnings',
              *(f for v in ('6.0', '6.1', '6.2', '6.3', '6.4') for f in ('-Xfrontend', '-define-availability', '-Xfrontend',
@@ -314,7 +314,7 @@ def compile_objects(work, modern=False, ios15=False):
             sw('EncoreLineHeight', [compat / 'LineHeight26.swift'], 'line-height.o', 'CoreText', extra=checks_off + noauto + ['-suppress-warnings', '-enable-experimental-feature', 'ModuleSelector'])
             for name, source, abi in (('EncoreRoles26', 'swiftui/Roles26.swift', None), ('EncoreCorners', 'uikit/Corners26.swift', 'UIKit'),
                                       ('EncoreSpeech', 'frameworks/Speech26.swift', 'Speech'), ('EncoreIntents26', 'frameworks/Intents26.swift', 'AppIntents'),
-                                      ('EncoreSwift26', compat / 'Swift26.swift', 'Swift'), ('EncoreSmall26', compat / 'Small26.swift', None)):
+                                      ('EncoreSwift26', compat / 'Swift26.swift', 'Swift'), ('EncoreStoreKit26', compat / 'StoreKit26.swift', 'StoreKit'), ('EncoreSmall26', compat / 'Small26.swift', None)):
                 sw(name, [source], name + '.o', abi, extra=checks_off + noauto + ['-suppress-warnings', '-Xfrontend', '-disable-cross-import-overlays'])
             c(compat / 'System26.m')
             def enumerated():
@@ -323,12 +323,15 @@ def compile_objects(work, modern=False, ios15=False):
                 plain = ROOT / 'build/swift-plain'
                 home = plain / 'Swift.swiftmodule'
                 home.mkdir(parents=True, exist_ok=True)
-                source = Path(sdk) / 'usr/lib/swift/Swift.swiftmodule/arm64e-apple-ios-macabi.swiftinterface'
-                text, times = re.subn(r'(?m)^extension Swift(?:\.|::)EnumeratedSequence(?: : Swift(?:\.|::)(?:Bidirectional|RandomAccess)?Collection|\.(?:Swift::)?Index)\b[^\n]*\{(?:\n(?!\}).*)*\n\}$', '', source.read_text())
-                if times < 4:
+                patched = 0
+                for source in (Path(sdk) / 'usr/lib/swift/Swift.swiftmodule').glob('*ios-macabi.swiftinterface'):
+                    text, times = re.subn(r'(?m)^extension Swift(?:\.|::)EnumeratedSequence(?: : Swift(?:\.|::)(?:Bidirectional|RandomAccess)?Collection|\.(?:Swift::)?Index)\b[^\n]*\{(?:\n(?!\}).*)*\n\}$', '', source.read_text())
+                    if times >= 4:
+                        if not (home / source.name).exists() or (home / source.name).read_text() != text:
+                            (home / source.name).write_text(text)
+                        patched += 1
+                if not patched:
                     raise ValueError('The SDK has no enumerated collections')
-                if not (home / source.name).exists() or (home / source.name).read_text() != text:
-                    (home / source.name).write_text(text)
                 run(swift + cat + noauto + checks_off + ['-suppress-warnings', '-I', plain, '-module-cache-path', plain / 'cache',
                     '-Xfrontend', '-disable-implicit-concurrency-module-import', '-Xfrontend', '-disable-implicit-string-processing-module-import',
                     '-module-name', 'EncoreEnumerated', '-Xfrontend', '-module-abi-name', '-Xfrontend', 'Swift',

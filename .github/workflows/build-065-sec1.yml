@@ -1,0 +1,173 @@
+name: Build Encore-Lite 0.6.5+sec1 (iOS 16 Section.create + PR #174/#183)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ipsw_url:
+        description: 'Optional Apple CDN iOS 16 IPSW URL (auto-resolved for iPhone10,2 16.7.x if empty)'
+        required: false
+        default: ''
+  push:
+    branches:
+      - ios16-0.6.5-sec1
+
+jobs:
+  build-065-sec1:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Library/Developer/CommandLineTools
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Apple Command Line Tools and show versions
+        run: |
+          if [ -d /Library/Developer/CommandLineTools ]; then
+            sudo xcode-select -s /Library/Developer/CommandLineTools
+          fi
+          sw_vers
+          uname -m
+          xcode-select -p
+          xcrun --show-sdk-path
+          xcrun swiftc --version
+
+      - name: Set up Python venv with NumPy
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --upgrade pip numpy
+
+      - name: Restore cached dependencies (Swift 6.4.2, iOS 16 TBDs, arm64 Opus)
+        id: cache-deps
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/modern/swiftrt/swift-6.4.2
+            build/sdk131/ios16_tbds
+            build/opus-arm64
+          key: ios16-deps-v2-iPhone10_2-16_7-opus152
+
+      - name: Build arm64 libopus.a (on cache miss)
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch v1.5.2 https://github.com/xiph/opus.git /tmp/opus-src
+          cmake -S /tmp/opus-src -B /tmp/opus-build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+            -DCMAKE_C_FLAGS="-mcpu=apple-a9" \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DOPUS_BUILD_TESTING=OFF \
+            -DOPUS_BUILD_PROGRAMS=OFF \
+            -DCMAKE_INSTALL_PREFIX="$PWD/build/opus-arm64"
+          cmake --build /tmp/opus-build -j"$(sysctl -n hw.ncpu)"
+          cmake --install /tmp/opus-build
+          rm -rf /tmp/opus-src /tmp/opus-build
+
+      - name: Prepare Swift 6.4.2 sources and iOS 16 TBDs (on cache miss)
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        env:
+          INPUT_IPSW_URL: ${{ inputs.ipsw_url }}
+        run: |
+          set -euo pipefail
+          brew install blacktop/tap/ipsw
+          bash scripts/modern/swiftrt/fetch_sources.sh
+          IPSW_URL="${INPUT_IPSW_URL}"
+          if [ -z "$IPSW_URL" ]; then
+            IPSW_URL=$(.venv/bin/python - <<'PY'
+          import json, urllib.request
+          req = urllib.request.Request(
+              'https://api.ipsw.me/v4/device/iPhone10,2?type=ipsw',
+              headers={'User-Agent': 'Encore-Lite-CI/1.0'},
+          )
+          data = json.loads(urllib.request.urlopen(req, timeout=30).read())
+          firmwares = [f for f in data.get('firmwares', []) if str(f.get('version', '')).startswith('16.7')]
+          if not firmwares:
+              firmwares = [f for f in data.get('firmwares', []) if str(f.get('version', '')).startswith('16.')]
+          assert firmwares, 'No iOS 16 firmware found for iPhone10,2'
+          print(firmwares[0]['url'])
+          PY
+            )
+          fi
+          mkdir -p build/ios16-cache
+          ipsw extract --dyld --dyld-arch arm64 --remote "$IPSW_URL" -o build/ios16-cache
+          CACHE_PATH=$(find build/ios16-cache -name 'dyld_shared_cache_arm64' -type f | head -n 1)
+          test -n "$CACHE_PATH"
+          .venv/bin/python scripts/build_ios16_tbds.py --cache "$CACHE_PATH"
+          rm -rf build/ios16-cache
+
+      - name: Save dependencies cache
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/modern/swiftrt/swift-6.4.2
+            build/sdk131/ios16_tbds
+            build/opus-arm64
+          key: ios16-deps-v2-iPhone10_2-16_7-opus152
+
+      - name: Build EncoreApps16.dylib
+        run: |
+          set -euo pipefail
+          export ENCORE_OPUS_PREFIX="$PWD/build/opus-arm64"
+          .venv/bin/python scripts/build_mobile.py
+
+      - name: Verify key symbol exports
+        run: |
+          set -euo pipefail
+          nm -gjU build/mobile/EncoreApps16.dylib > build/mobile/exports.txt
+          echo "Total exports: $(wc -l < build/mobile/exports.txt)"
+          .venv/bin/python - <<'PY'
+          exports = set(open('build/mobile/exports.txt').read().splitlines())
+          expected = [
+              '_$s11Observation12ObservationsVMn',
+              '_$s7SwiftUI10ButtonRoleV5closeACvgZ',
+              '_$s7SwiftUI12TupleContentVMn',
+              '_$s7SwiftUI16GlassButtonStyleVMn',
+              '_$s7SwiftUI22ToolbarDefaultItemKindV6searchACvgZ',
+              '_$s7SwiftUI23ToolbarItemAxisBehaviorVMa',
+              '_$s7SwiftUI29ToolbarItemVisibilityPriorityVMa',
+              '_$s8StoreKit19InvalidRequestErrorVMn',
+              '_$sScf25isIsolatingCurrentContextSbSgyFTq',
+              '_$ss18EnumeratedSequenceVyxGSlsSlRzrlMc',
+              '_$ss4SpanVMn',
+              '_swift_task_immediate',
+          ]
+          missing = [s for s in expected if s not in exports]
+          print(f'Verified {len(expected) - len(missing)}/{len(expected)} key symbols')
+          if missing:
+              print('MISSING:', missing)
+              raise SystemExit(1)
+          PY
+
+      - name: Repack official 0.6.5 rootless .deb with patched EncoreApps16.dylib
+        run: |
+          set -euo pipefail
+          mkdir -p build/deb
+          curl -fsSL "https://repo.px86.dev/debs/dev.px86.encore-lite_0.6.5_iphoneos-arm64.deb" \
+            -o build/deb/orig.deb
+          OUT="build/deb/dev.px86.encore-lite_0.6.5+sec1_iphoneos-arm64.deb"
+          .venv/bin/python scripts/repack_rootless_deb.py \
+            --orig build/deb/orig.deb \
+            --dylib build/mobile/EncoreApps16.dylib \
+            --out "$OUT" \
+            --suffix "+sec1"
+          shasum -a 256 "$OUT"
+
+      - name: Upload 0.6.5+sec1 rootless .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Encore-Lite-0.6.5+sec1-rootless-deb
+          path: build/deb/dev.px86.encore-lite_0.6.5+sec1_iphoneos-arm64.deb
+          retention-days: 14
+
+      - name: Upload EncoreApps16.dylib build outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: EncoreApps16-0.6.5+sec1
+          path: |
+            build/mobile/EncoreApps16.dylib
+            build/mobile/exports.txt
+          retention-days: 14

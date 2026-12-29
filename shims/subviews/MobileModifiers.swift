@@ -24,32 +24,35 @@ import SwiftUI
 
 // Both task modifiers are resilient: clients reach them only through the
 // initializer below and the type's metadata.
+// Field order must match iOS 16's _TaskModifier / _TaskValueModifier (action first):
+// apps built for iOS 26.4+ inline the newer initializer while the opaque result type
+// still resolves to the older modifier on iOS 16 (upstream PR #174).
 @available(iOS 18.0, *)
 public struct _TaskModifier2: ViewModifier {
-    let priority: TaskPriority
     let action: @Sendable () async -> Void
+    let priority: TaskPriority
 
     nonisolated public init(name: String, executorPreference taskExecutor: (any TaskExecutor)?, priority: TaskPriority,
                 action: sending @escaping @isolated(any) () async -> Void) {
-        self.priority = priority
         nonisolated(unsafe) let run = action
         self.action = { await run() }
+        self.priority = priority
     }
     public func body(content: Content) -> some View { content.task(priority: priority, action) }
 }
 
 @available(iOS 18.0, *)
 public struct _TaskValueModifier2<ID: Equatable>: ViewModifier {
-    let id: ID
-    let priority: TaskPriority
     let action: @Sendable () async -> Void
+    let priority: TaskPriority
+    let id: ID
 
     nonisolated public init(id: ID, name: String, executorPreference taskExecutor: (any TaskExecutor)?, priority: TaskPriority,
                 action: sending @escaping @isolated(any) () async -> Void) {
-        self.id = id
-        self.priority = priority
         nonisolated(unsafe) let run = action
         self.action = { await run() }
+        self.priority = priority
+        self.id = id
     }
     public func body(content: Content) -> some View { content.task(id: id, priority: priority, action) }
 }
