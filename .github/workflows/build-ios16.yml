@@ -13,7 +13,7 @@ on:
 
 jobs:
   build-encoreapps16:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Library/Developer/CommandLineTools
@@ -34,24 +34,40 @@ jobs:
           xcrun swiftc --version
           swiftc --version
 
-      - name: Install Opus and ipsw
-        run: |
-          brew install opus blacktop/tap/ipsw
-          echo "ENCORE_OPUS_PREFIX=$(brew --prefix opus)" >> "$GITHUB_ENV"
-
       - name: Set up Python venv with NumPy
         run: |
           python3 -m venv .venv
           .venv/bin/pip install --upgrade pip numpy
 
-      - name: Restore cached Swift 6.4.2 sources and iOS 16 TBDs
+      - name: Restore cached dependencies (Swift 6.4.2, iOS 16 TBDs, arm64 Opus)
         id: cache-deps
         uses: actions/cache/restore@v4
         with:
           path: |
             build/modern/swiftrt/swift-6.4.2
             build/sdk131/ios16_tbds
-          key: ios16-deps-v1-iPhone10_2-16_7
+            build/opus-arm64
+          key: ios16-deps-v2-iPhone10_2-16_7-opus152
+
+      - name: Build arm64 libopus.a (on cache miss)
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch v1.5.2 https://github.com/xiph/opus.git /tmp/opus-src
+          cmake -S /tmp/opus-src -B /tmp/opus-build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+            -DCMAKE_C_FLAGS="-mcpu=apple-a9" \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DOPUS_BUILD_TESTING=OFF \
+            -DOPUS_BUILD_PROGRAMS=OFF \
+            -DCMAKE_INSTALL_PREFIX="$PWD/build/opus-arm64"
+          cmake --build /tmp/opus-build -j"$(sysctl -n hw.ncpu)"
+          cmake --install /tmp/opus-build
+          lipo -info "$PWD/build/opus-arm64/lib/libopus.a"
+          test -f "$PWD/build/opus-arm64/include/opus/opus.h"
+          rm -rf /tmp/opus-src /tmp/opus-build
 
       - name: Prepare Swift 6.4.2 sources and iOS 16 TBDs (on cache miss)
         if: steps.cache-deps.outputs.cache-hit != 'true'
@@ -59,6 +75,7 @@ jobs:
           INPUT_IPSW_URL: ${{ inputs.ipsw_url }}
         run: |
           set -euo pipefail
+          brew install blacktop/tap/ipsw
           bash scripts/modern/swiftrt/fetch_sources.sh
           IPSW_URL="${INPUT_IPSW_URL}"
           if [ -z "$IPSW_URL" ]; then
@@ -86,18 +103,20 @@ jobs:
           .venv/bin/python scripts/build_ios16_tbds.py --cache "$CACHE_PATH"
           rm -rf build/ios16-cache
 
-      - name: Save Swift 6.4.2 sources and iOS 16 TBDs cache
+      - name: Save dependencies cache
         if: steps.cache-deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
             build/modern/swiftrt/swift-6.4.2
             build/sdk131/ios16_tbds
-          key: ios16-deps-v1-iPhone10_2-16_7
+            build/opus-arm64
+          key: ios16-deps-v2-iPhone10_2-16_7-opus152
 
       - name: Build EncoreApps16.dylib
         run: |
           set -euo pipefail
+          export ENCORE_OPUS_PREFIX="$PWD/build/opus-arm64"
           .venv/bin/python scripts/build_mobile.py
 
       - name: Verify iOS 26 / Antigravity symbol exports
