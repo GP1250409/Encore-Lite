@@ -307,6 +307,11 @@ private struct TipPresentation<T: Tip>: ViewModifier {
     let edge: Edge
     let action: (Tips.Action) -> Void
     private var presentedState = SwiftUI.State(initialValue: false)
+    init(tip: T?, edge: Edge, action: @escaping (Tips.Action) -> Void) {
+        self.tip = tip
+        self.edge = edge
+        self.action = action
+    }
     private var presented: Bool {
         get { presentedState.wrappedValue }
         nonmutating set { presentedState.wrappedValue = newValue }
