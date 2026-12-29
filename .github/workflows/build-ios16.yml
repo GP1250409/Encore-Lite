@@ -179,11 +179,24 @@ jobs:
               raise SystemExit(1)
           PY
 
-      - name: Upload EncoreApps16.dylib artifact
+      - name: Repack official 0.5.7 rootless .deb with new EncoreApps16.dylib
+        run: |
+          set -euo pipefail
+          mkdir -p build/deb
+          curl -fsSL "https://repo.px86.dev/debs/dev.px86.encore-lite_0.5.7_iphoneos-arm64.deb" \
+            -o build/deb/orig.deb
+          .venv/bin/python scripts/repack_rootless_deb.py \
+            --orig build/deb/orig.deb \
+            --dylib build/mobile/EncoreApps16.dylib \
+            --out build/deb/dev.px86.encore-lite_0.5.7+ios26_iphoneos-arm64.deb \
+            --suffix "+ios26"
+
+      - name: Upload EncoreApps16.dylib and rootless .deb artifacts
         uses: actions/upload-artifact@v4
         with:
           name: EncoreApps16-ios16-ios26shims
           path: |
             build/mobile/EncoreApps16.dylib
             build/mobile/exports.txt
+            build/deb/dev.px86.encore-lite_0.5.7+ios26_iphoneos-arm64.deb
           retention-days: 14

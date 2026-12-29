@@ -1,0 +1,67 @@
+name: Repack Rootless .deb (iOS 16 + iOS 26 shims)
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: 'GitHub Actions run ID containing EncoreApps16-ios16-ios26shims artifact'
+        required: false
+        default: '52500653039'
+      upstream_version:
+        description: 'Official upstream Encore Lite version on repo.px86.dev'
+        required: false
+        default: '0.5.7'
+  push:
+    branches:
+      - ios16-antigravity
+    paths:
+      - 'scripts/repack_rootless_deb.py'
+      - '.github/workflows/repack-deb.yml'
+
+jobs:
+  repack-rootless-deb:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built EncoreApps16.dylib artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: EncoreApps16-ios16-ios26shims
+          run-id: ${{ inputs.source_run_id || '52500653039' }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: build/mobile
+
+      - name: Fetch official rootless .deb and repack with new EncoreApps16.dylib
+        env:
+          UPSTREAM_VERSION: ${{ inputs.upstream_version || '0.5.7' }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/deb
+          curl -fsSL "https://repo.px86.dev/debs/dev.px86.encore-lite_${UPSTREAM_VERSION}_iphoneos-arm64.deb" \
+            -o build/deb/orig.deb
+          OUT="build/deb/dev.px86.encore-lite_${UPSTREAM_VERSION}+ios26_iphoneos-arm64.deb"
+          python3 scripts/repack_rootless_deb.py \
+            --orig build/deb/orig.deb \
+            --dylib build/mobile/EncoreApps16.dylib \
+            --out "$OUT" \
+            --suffix "+ios26"
+          dpkg-deb -I "$OUT"
+          mkdir -p build/verify
+          dpkg-deb -x "$OUT" build/verify
+          dpkg-deb -e "$OUT" build/verify/DEBIAN
+          (cd build/verify && md5sum -c DEBIAN/md5sums >/dev/null)
+          echo "All md5sums verified!"
+          sha256sum "$OUT"
+
+      - name: Upload rootless .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Encore-Lite-0.5.7+ios26-rootless-deb
+          path: build/deb/dev.px86.encore-lite_*+ios26_iphoneos-arm64.deb
+          retention-days: 14
