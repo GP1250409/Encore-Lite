@@ -10,15 +10,10 @@ import UIKit
     public var content: (repeat each Content)
 }
 extension TupleContent: View where repeat each Content: View {
-    public var body: Never { fatalError() }
-    nonisolated public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
-        TupleView<(repeat each Content)>._makeView(view: unsafeBitCast(view, to: _GraphValue<TupleView<(repeat each Content)>>.self), inputs: inputs)
-    }
-    nonisolated public static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
-        TupleView<(repeat each Content)>._makeViewList(view: unsafeBitCast(view, to: _GraphValue<TupleView<(repeat each Content)>>.self), inputs: inputs)
-    }
-    nonisolated public static func _viewListCount(inputs: _ViewListCountInputs) -> Int? {
-        TupleView<(repeat each Content)>._viewListCount(inputs: inputs)
+    // Keep the frozen storage, but let SwiftUI create a distinct graph node
+    // for the native tuple view instead of retyping TupleContent's node.
+    public var body: TupleView<(repeat each Content)> {
+        return TupleView<(repeat each Content)>(content)
     }
 }
 
