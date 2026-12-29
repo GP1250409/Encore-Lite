@@ -17,3 +17,20 @@ public struct ImageResource: Hashable, Sendable {
     self.bundle = bundle
   }
 }
+
+public struct Preview: Sendable {
+  public struct ViewTraits: Sendable {}
+}
+
+public struct PreviewTrait<T>: Sendable {}
+
+@resultBuilder
+public struct PreviewBodyBuilder<T> {
+  public static func buildBlock(_ value: T) -> T { value }
+}
+
+@resultBuilder
+public struct PreviewMacroBodyBuilder<T> {
+  public static func buildBlock(_ value: T) -> T { value }
+}
+

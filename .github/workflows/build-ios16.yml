@@ -15,18 +15,24 @@ jobs:
   build-encoreapps16:
     runs-on: xcode-27
     timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Library/Developer/CommandLineTools
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Show toolchain versions
+      - name: Select Apple Command Line Tools and show versions
         run: |
+          if [ -d /Library/Developer/CommandLineTools ]; then
+            sudo xcode-select -s /Library/Developer/CommandLineTools
+          fi
           sw_vers
           uname -m
-          xcodebuild -version
+          xcode-select -p
           xcrun --show-sdk-path
           xcrun swiftc --version
+          swiftc --version
 
       - name: Install Opus and ipsw
         run: |
@@ -38,21 +44,22 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install --upgrade pip numpy
 
-      - name: Cache Swift 6.4.2 sources and iOS 16 TBDs
+      - name: Restore cached Swift 6.4.2 sources and iOS 16 TBDs
         id: cache-deps
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             build/modern/swiftrt/swift-6.4.2
             build/sdk131/ios16_tbds
           key: ios16-deps-v1-iPhone10_2-16_7
 
-      - name: Fetch Swift sources and iOS 16 dyld shared cache (on cache miss)
+      - name: Prepare Swift 6.4.2 sources and iOS 16 TBDs (on cache miss)
         if: steps.cache-deps.outputs.cache-hit != 'true'
         env:
           INPUT_IPSW_URL: ${{ inputs.ipsw_url }}
         run: |
           set -euo pipefail
+          bash scripts/modern/swiftrt/fetch_sources.sh
           IPSW_URL="${INPUT_IPSW_URL}"
           if [ -z "$IPSW_URL" ]; then
             IPSW_URL=$(.venv/bin/python - <<'PY'
@@ -76,10 +83,19 @@ jobs:
           CACHE_PATH=$(find build/ios16-cache -name 'dyld_shared_cache_arm64' -type f | head -n 1)
           echo "Extracted cache: $CACHE_PATH"
           test -n "$CACHE_PATH"
-          .venv/bin/python scripts/build_lite.py --cache "$CACHE_PATH"
+          .venv/bin/python scripts/build_ios16_tbds.py --cache "$CACHE_PATH"
+          rm -rf build/ios16-cache
 
-      - name: Build EncoreApps16.dylib (cache hit)
-        if: steps.cache-deps.outputs.cache-hit == 'true'
+      - name: Save Swift 6.4.2 sources and iOS 16 TBDs cache
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/modern/swiftrt/swift-6.4.2
+            build/sdk131/ios16_tbds
+          key: ios16-deps-v1-iPhone10_2-16_7
+
+      - name: Build EncoreApps16.dylib
         run: |
           set -euo pipefail
           .venv/bin/python scripts/build_mobile.py
