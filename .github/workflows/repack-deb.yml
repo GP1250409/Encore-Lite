@@ -1,4 +1,4 @@
-name: Repack Rootless .deb (iOS 16 + iOS 26 shims)
+name: Repack Rootless .deb (iOS 16 + iOS 26 shims + A11 LDAPR fix)
 
 on:
   workflow_dispatch:
@@ -11,23 +11,72 @@ on:
         description: 'Official upstream Encore Lite version on repo.px86.dev'
         required: false
         default: '0.5.7'
+      suffix:
+        description: 'Version suffix appended to upstream version'
+        required: false
+        default: '+ios26.1'
   push:
     branches:
       - ios16-antigravity
     paths:
+      - 'tweak/patcher/**'
       - 'scripts/repack_rootless_deb.py'
       - '.github/workflows/repack-deb.yml'
 
 jobs:
-  repack-rootless-deb:
-    runs-on: ubuntu-latest
+  build-patcher-and-repack-deb:
+    runs-on: macos-26-intel
     permissions:
       actions: read
       contents: read
+    env:
+      DEVELOPER_DIR: /Library/Developer/CommandLineTools
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Select Apple Command Line Tools
+        run: |
+          if [ -d /Library/Developer/CommandLineTools ]; then
+            sudo xcode-select -s /Library/Developer/CommandLineTools
+          fi
+          xcode-select -p
+          xcrun --show-sdk-path
+
+      - name: Download prebuilt Procursus ldid
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_x86_64 -o /tmp/ldid
+          chmod +x /tmp/ldid
+
+      - name: Build rootless encore-patch (arm64, apple-a9, LDAPR->LDAR enabled)
+        run: |
+          set -euo pipefail
+          SDK="$(xcrun --show-sdk-path)"
+          mkdir -p build/tweak/device/iphoneos-arm64
+          OUT="build/tweak/device/iphoneos-arm64/encore-patch"
+          clang++ \
+            -target arm64-apple-ios16.0-macabi \
+            -isysroot "$SDK" \
+            -mcpu=apple-a9 \
+            -fobjc-arc \
+            -std=c++17 \
+            -DENCORE_JAILBREAK=1 \
+            -O2 -Wall -Werror -Wno-missing-field-initializers \
+            -framework Foundation -lz \
+            tweak/patcher/metallib.cpp \
+            tweak/patcher/fixups.cpp \
+            tweak/patcher/rewrite.cpp \
+            tweak/patcher/exports.cpp \
+            tweak/patcher/ipa.cpp \
+            tweak/patcher/main.mm \
+            -o "$OUT"
+          python3 -c "import sys; sys.path.insert(0, 'scripts'); from apple_platform import target_platform; target_platform('$OUT', device=True)"
+          strip -x "$OUT"
+          /tmp/ldid -Stweak/patcher/entitlements.plist "$OUT"
+          lipo -info "$OUT"
+          otool -l "$OUT" | grep -A 4 LC_BUILD_VERSION
 
       - name: Download built EncoreApps16.dylib artifact
         uses: actions/download-artifact@v4
@@ -37,31 +86,27 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: build/mobile
 
-      - name: Fetch official rootless .deb and repack with new EncoreApps16.dylib
+      - name: Fetch official rootless .deb and repack with EncoreApps16.dylib + encore-patch
         env:
           UPSTREAM_VERSION: ${{ inputs.upstream_version || '0.5.7' }}
+          VERSION_SUFFIX: ${{ inputs.suffix || '+ios26.1' }}
         run: |
           set -euo pipefail
           mkdir -p build/deb
           curl -fsSL "https://repo.px86.dev/debs/dev.px86.encore-lite_${UPSTREAM_VERSION}_iphoneos-arm64.deb" \
             -o build/deb/orig.deb
-          OUT="build/deb/dev.px86.encore-lite_${UPSTREAM_VERSION}+ios26_iphoneos-arm64.deb"
+          OUT="build/deb/dev.px86.encore-lite_${UPSTREAM_VERSION}${VERSION_SUFFIX}_iphoneos-arm64.deb"
           python3 scripts/repack_rootless_deb.py \
             --orig build/deb/orig.deb \
             --dylib build/mobile/EncoreApps16.dylib \
+            --patcher build/tweak/device/iphoneos-arm64/encore-patch \
             --out "$OUT" \
-            --suffix "+ios26"
-          dpkg-deb -I "$OUT"
-          mkdir -p build/verify
-          dpkg-deb -x "$OUT" build/verify
-          dpkg-deb -e "$OUT" build/verify/DEBIAN
-          (cd build/verify && md5sum -c DEBIAN/md5sums >/dev/null)
-          echo "All md5sums verified!"
-          sha256sum "$OUT"
+            --suffix "$VERSION_SUFFIX"
+          shasum -a 256 "$OUT"
 
       - name: Upload rootless .deb artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Encore-Lite-0.5.7+ios26-rootless-deb
-          path: build/deb/dev.px86.encore-lite_*+ios26_iphoneos-arm64.deb
+          name: Encore-Lite-0.5.7+ios26.1-rootless-deb
+          path: build/deb/dev.px86.encore-lite_*_iphoneos-arm64.deb
           retention-days: 14

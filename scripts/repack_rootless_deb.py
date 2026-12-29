@@ -38,17 +38,21 @@ def build_tar_xz(entries: list[tuple[tarfile.TarInfo, bytes | None]]) -> bytes:
     return lzma.compress(raw.getvalue(), preset=9)
 
 
-def repack(orig_deb: Path, new_dylib: Path, out_deb: Path, version_suffix: str) -> None:
+def repack(orig_deb: Path, new_dylib: Path, out_deb: Path, version_suffix: str, new_patcher: Path | None = None) -> None:
     members = parse_ar(orig_deb.read_bytes())
     if 'control.tar.xz' not in members or 'data.tar.xz' not in members:
         raise ValueError(f'Unexpected deb members: {sorted(members)}')
 
-    dylib_bytes = new_dylib.read_bytes()
-    dylib_md5 = hashlib.md5(dylib_bytes).hexdigest()
+    replacements = {
+        TARGET_MD5_PATH: new_dylib.read_bytes(),
+    }
+    if new_patcher is not None:
+        replacements['var/jb/usr/bin/encore-patch'] = new_patcher.read_bytes()
+    md5_map = {k: hashlib.md5(v).hexdigest() for k, v in replacements.items()}
 
-    # Rebuild data.tar.xz replacing EncoreApps16.dylib in place
+    # Rebuild data.tar.xz replacing target binaries in place
     data_entries: list[tuple[tarfile.TarInfo, bytes | None]] = []
-    replaced = False
+    replaced: set[str] = set()
     total_bytes = 0
     with tarfile.open(fileobj=io.BytesIO(lzma.decompress(members['data.tar.xz'])), mode='r:') as tar:
         for m in tar.getmembers():
@@ -62,11 +66,12 @@ def repack(orig_deb: Path, new_dylib: Path, out_deb: Path, version_suffix: str) 
             info.type = m.type
             info.linkname = m.linkname
             if m.isfile():
-                if m.name in (TARGET_MEMBER, TARGET_MD5_PATH):
-                    payload = dylib_bytes
+                rel = m.name.lstrip('./')
+                if rel in replacements:
+                    payload = replacements[rel]
                     info.size = len(payload)
                     info.mode = 0o755
-                    replaced = True
+                    replaced.add(rel)
                 else:
                     payload = tar.extractfile(m).read()
                     info.size = len(payload)
@@ -76,8 +81,9 @@ def repack(orig_deb: Path, new_dylib: Path, out_deb: Path, version_suffix: str) 
                 info.size = 0
                 data_entries.append((info, None))
 
-    if not replaced:
-        raise ValueError(f'Did not find {TARGET_MEMBER} inside {orig_deb}')
+    missing_targets = set(replacements) - replaced
+    if missing_targets:
+        raise ValueError(f'Did not find {sorted(missing_targets)} inside {orig_deb}')
 
     new_data_xz = build_tar_xz(data_entries)
 
@@ -114,15 +120,17 @@ def repack(orig_deb: Path, new_dylib: Path, out_deb: Path, version_suffix: str) 
                 elif base == 'md5sums':
                     lines = payload.decode('utf-8').splitlines()
                     updated = []
-                    md5_hit = False
+                    hits: set[str] = set()
                     for line in lines:
-                        if line.endswith('  ' + TARGET_MD5_PATH):
-                            updated.append(f'{dylib_md5}  {TARGET_MD5_PATH}')
-                            md5_hit = True
+                        matched = next((p for p in md5_map if line.endswith('  ' + p)), None)
+                        if matched:
+                            updated.append(f'{md5_map[matched]}  {matched}')
+                            hits.add(matched)
                         else:
                             updated.append(line)
-                    if not md5_hit:
-                        updated.append(f'{dylib_md5}  {TARGET_MD5_PATH}')
+                    for p, h in md5_map.items():
+                        if p not in hits:
+                            updated.append(f'{h}  {p}')
                     payload = ('\n'.join(updated) + '\n').encode('utf-8')
                 info.size = len(payload)
                 ctrl_entries.append((info, payload))
@@ -143,17 +151,18 @@ def repack(orig_deb: Path, new_dylib: Path, out_deb: Path, version_suffix: str) 
 
     out_deb.parent.mkdir(parents=True, exist_ok=True)
     out_deb.write_bytes(bytes(deb))
-    print(f'Wrote {out_deb} ({len(deb)} bytes, Version: {new_version}, dylib md5: {dylib_md5})')
+    print(f'Wrote {out_deb} ({len(deb)} bytes, Version: {new_version}, replaced: {sorted(md5_map)})')
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--orig', type=Path, required=True)
     ap.add_argument('--dylib', type=Path, required=True)
+    ap.add_argument('--patcher', type=Path, default=None)
     ap.add_argument('--out', type=Path, required=True)
     ap.add_argument('--suffix', default='+ios26')
     args = ap.parse_args()
-    repack(args.orig, args.dylib, args.out, args.suffix)
+    repack(args.orig, args.dylib, args.out, args.suffix, args.patcher)
 
 
 if __name__ == '__main__':

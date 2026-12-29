@@ -10,6 +10,10 @@ on:
   push:
     branches:
       - ios16-antigravity
+    paths-ignore:
+      - 'tweak/patcher/**'
+      - 'scripts/repack_rootless_deb.py'
+      - '.github/workflows/repack-deb.yml'
 
 jobs:
   build-encoreapps16:
