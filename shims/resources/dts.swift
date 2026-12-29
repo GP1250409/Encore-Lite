@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 public struct ColorResource: Hashable, Sendable {
@@ -16,6 +17,12 @@ public struct ImageResource: Hashable, Sendable {
     self.name = name
     self.bundle = bundle
   }
+}
+
+public enum PreviewLayout: Sendable {
+  case device
+  case sizeThatFits
+  case fixed(width: CGFloat, height: CGFloat)
 }
 
 public struct Preview: Sendable {
