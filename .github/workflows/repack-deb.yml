@@ -72,7 +72,7 @@ jobs:
             tweak/patcher/ipa.cpp \
             tweak/patcher/main.mm \
             -o "$OUT"
-          python3 -c "import sys; sys.path.insert(0, 'scripts'); from apple_platform import target_platform; target_platform('$OUT', device=True)"
+          python3 -c "import sys; sys.path.insert(0, 'scripts'); from apple_platform import target_platform; from pathlib import Path; target_platform(Path(sys.argv[1]), device=True)" "$OUT"
           strip -x "$OUT"
           /tmp/ldid -Stweak/patcher/entitlements.plist "$OUT"
           lipo -info "$OUT"
