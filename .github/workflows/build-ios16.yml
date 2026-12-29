@@ -13,7 +13,7 @@ on:
 
 jobs:
   build-encoreapps16:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Library/Developer/CommandLineTools

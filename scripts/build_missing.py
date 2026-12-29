@@ -193,7 +193,7 @@ def compile_objects(work, modern=False):
             text = (rt / 'stdlib/public/core' / (name + '.swift')).read_text()
             (work / (name + '.swift')).write_text(text.replace('subranges.ranges.enumerated().reversed()',
                                                                'Array(subranges.ranges.enumerated()).reversed()'))
-        run(['xcrun', 'swiftc', '-target', 'arm64-apple-macosx27.0', '-target-cpu', 'apple-a9', '-sdk', sdk, '-parse-as-library',
+        run(['xcrun', 'swiftc', '-target', 'arm64-apple-macosx26.0', '-target-cpu', 'apple-a9', '-sdk', sdk, '-parse-as-library',
              '-module-name', 'EncoreRangeSet', '-module-abi-name', 'Swift', '-O', '-wmo', '-enable-library-evolution',
              '-enable-builtin-module', '-suppress-warnings',
              *(f for v in ('6.0', '6.1', '6.2', '6.3', '6.4') for f in ('-Xfrontend', '-define-availability', '-Xfrontend',
