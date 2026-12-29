@@ -1,0 +1,154 @@
+name: Build EncoreApps16 (iOS 16 + iOS 26 shims)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ipsw_url:
+        description: 'Optional Apple CDN iOS 16 IPSW URL (auto-resolved for iPhone10,2 16.7.x if empty)'
+        required: false
+        default: ''
+  push:
+    branches:
+      - ios16-antigravity
+
+jobs:
+  build-encoreapps16:
+    runs-on: xcode-27
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show toolchain versions
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          xcrun --show-sdk-path
+          xcrun swiftc --version
+
+      - name: Install Opus and ipsw
+        run: |
+          brew install opus blacktop/tap/ipsw
+          echo "ENCORE_OPUS_PREFIX=$(brew --prefix opus)" >> "$GITHUB_ENV"
+
+      - name: Set up Python venv with NumPy
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --upgrade pip numpy
+
+      - name: Cache Swift 6.4.2 sources and iOS 16 TBDs
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/modern/swiftrt/swift-6.4.2
+            build/sdk131/ios16_tbds
+          key: ios16-deps-v1-iPhone10_2-16_7
+
+      - name: Fetch Swift sources and iOS 16 dyld shared cache (on cache miss)
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        env:
+          INPUT_IPSW_URL: ${{ inputs.ipsw_url }}
+        run: |
+          set -euo pipefail
+          IPSW_URL="${INPUT_IPSW_URL}"
+          if [ -z "$IPSW_URL" ]; then
+            IPSW_URL=$(.venv/bin/python - <<'PY'
+          import json, urllib.request
+          req = urllib.request.Request(
+              'https://api.ipsw.me/v4/device/iPhone10,2?type=ipsw',
+              headers={'User-Agent': 'Encore-Lite-CI/1.0'},
+          )
+          data = json.loads(urllib.request.urlopen(req, timeout=30).read())
+          firmwares = [f for f in data.get('firmwares', []) if str(f.get('version', '')).startswith('16.7')]
+          if not firmwares:
+              firmwares = [f for f in data.get('firmwares', []) if str(f.get('version', '')).startswith('16.')]
+          assert firmwares, 'No iOS 16 firmware found for iPhone10,2'
+          print(firmwares[0]['url'])
+          PY
+            )
+          fi
+          echo "Using IPSW URL: $IPSW_URL"
+          mkdir -p build/ios16-cache
+          ipsw extract --dyld --dyld-arch arm64 --remote "$IPSW_URL" -o build/ios16-cache
+          CACHE_PATH=$(find build/ios16-cache -name 'dyld_shared_cache_arm64' -type f | head -n 1)
+          echo "Extracted cache: $CACHE_PATH"
+          test -n "$CACHE_PATH"
+          .venv/bin/python scripts/build_lite.py --cache "$CACHE_PATH"
+
+      - name: Build EncoreApps16.dylib (cache hit)
+        if: steps.cache-deps.outputs.cache-hit == 'true'
+        run: |
+          set -euo pipefail
+          .venv/bin/python scripts/build_mobile.py
+
+      - name: Verify iOS 26 / Antigravity symbol exports
+        run: |
+          set -euo pipefail
+          nm -gjU build/mobile/EncoreApps16.dylib > build/mobile/exports.txt
+          echo "Total exports: $(wc -l < build/mobile/exports.txt)"
+          .venv/bin/python - <<'PY'
+          exports = set(open('build/mobile/exports.txt').read().splitlines())
+          expected = [
+              '_$s11Observation12ObservationsVMn',
+              '_$s11Observation12ObservationsV8IteratorVMn',
+              '_$s11Observation12ObservationsV17makeAsyncIteratorAC0E0Vyxq__GyF',
+              '_$s11Observation12ObservationsVyACyxq_GxyYbq_YKYAccfC',
+              '_$s7SwiftUI10ButtonRoleV5closeACvgZ',
+              '_$s7SwiftUI12SpacerSizingV5fixedACvgZ',
+              '_$s7SwiftUI12SpacerSizingV8flexibleACvgZ',
+              '_$s7SwiftUI12TupleContentVMa',
+              '_$s7SwiftUI12TupleContentVMn',
+              '_$s7SwiftUI12TupleContentVyxxQp_QPGAA4ViewAARvzAaERzlMc',
+              '_$s7SwiftUI13ToolbarSpacerVAA012CustomizableC7ContentAAWP',
+              '_$s7SwiftUI13ToolbarSpacerVAA0C7ContentAAWP',
+              '_$s7SwiftUI13ToolbarSpacerVMn',
+              '_$s7SwiftUI14ToolbarContentPAAE26sharedBackgroundVisibilityyQrAA0G0OF',
+              '_$s7SwiftUI14ToolbarContentPAAE26sharedBackgroundVisibilityyQrAA0G0OFQOMQ',
+              '_$s7SwiftUI16GlassButtonStyleVAA09PrimitivedE0AAMc',
+              '_$s7SwiftUI16GlassButtonStyleVMn',
+              '_$s7SwiftUI18DefaultButtonLabelVMn',
+              '_$s7SwiftUI18DefaultToolbarItemVMn',
+              '_$s7SwiftUI21ScrollEdgeEffectStyleVMn',
+              '_$s7SwiftUI21SearchToolbarBehaviorVMa',
+              '_$s7SwiftUI22ToolbarDefaultItemKindV6searchACvgZ',
+              '_$s7SwiftUI25GlassProminentButtonStyleVMn',
+              '_$s7SwiftUI4ViewPAAE11glassEffect_2inQrAA5GlassV_qd__tAA5ShapeRd__lF',
+              '_$s7SwiftUI4ViewPAAE11glassEffect_2inQrAA5GlassV_qd__tAA5ShapeRd__lFQOMQ',
+              '_$s7SwiftUI4ViewPAAE11safeAreaBar4edge9alignment7spacing7contentQrAA12VerticalEdgeO_AA19HorizontalAlignmentV12CoreGraphics7CGFloatVSgqd__yXEtAaBRd__lF',
+              '_$s7SwiftUI4ViewPAAE11safeAreaBar4edge9alignment7spacing7contentQrAA12VerticalEdgeO_AA19HorizontalAlignmentV12CoreGraphics7CGFloatVSgqd__yXEtAaBRd__lFQOMQ',
+              '_$s7SwiftUI5GlassV7regularACvgZ',
+              '_$s7SwiftUI5GlassVMa',
+              '_$s7SwiftUI6ButtonVA2A07DefaultC5LabelVRszrlE4role6actionACyAEGAA0C4RoleV_yyctcfC',
+              '_$s8StoreKit19InvalidRequestErrorVMn',
+              '_$sScf25isIsolatingCurrentContextSbSgyFTq',
+              '_$sScfsE25isIsolatingCurrentContextSbSgyF',
+              '_$sScs12ContinuationVyxq__GSQsMc',
+              '_$sSo8NSBundleC10FoundationE11__dsoHandleABSgSV_tcfC',
+              '_$ss18EnumeratedSequenceVyxGSlsSlRzrlMc',
+              '_$ss4SpanVMa',
+              '_$ss4SpanVMn',
+              '_OBJC_CLASS_$_UIGlassEffect',
+              '_WKWebsiteDataTypeScreenTime',
+              '_os_security_config_get',
+              '_swift_task_immediate',
+          ]
+          missing = [s for s in expected if s not in exports]
+          print(f'Verified {len(expected) - len(missing)}/{len(expected)} key Antigravity iOS 26 symbols')
+          if missing:
+              print('MISSING:')
+              for m in missing:
+                  print(' ', m)
+              raise SystemExit(1)
+          PY
+
+      - name: Upload EncoreApps16.dylib artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: EncoreApps16-ios16-ios26shims
+          path: |
+            build/mobile/EncoreApps16.dylib
+            build/mobile/exports.txt
+          retention-days: 14

@@ -118,7 +118,7 @@ def compile_all(work, *, mobile=False, diagnostics=()):
         ('EncoreResources', resources.glob('*wrappers.swift'), 'resources.o'),
         ('EncoreViews', (SHIMS / 'subviews').glob('*.swift'), 'views.o')
     ]:
-        flags = desktop if module == 'Observation' else catalyst
+        flags = desktop + ['-Xfrontend', '-disable-availability-checking'] if module == 'Observation' else catalyst
         run(common + flags + ['-I', work, '-module-name', module, '-emit-object', *sorted(files), '-o', obj])
         if module != 'Observation':
             target_platform(work / obj)

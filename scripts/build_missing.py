@@ -312,6 +312,39 @@ def compile_objects(work, modern=False):
         compiled(['clang++', '-std=c++17', '-isysroot', sdk, '-target', 'arm64-apple-macosx14.0', '-mcpu=apple-a9', '-O2', '-D_LIBCPP_DISABLE_AVAILABILITY',
                   '-c', ROOT / 'shims/newer/MemoryResource.cpp', '-o', 'memory-resource.o'], 'memory-resource.o', False)
 
+    # ---- iOS 26 shims (ported from tweak/ios17/compat) ----------------------------------------------------------
+    if not modern:
+        sw('EncoreGlass26', ['ios26/Glass26.swift'], 'Glass26.o', 'SwiftUI', extra=checks_off + noauto + overlay_off)
+        sw('EncoreSwift26', ['ios26/Swift26.swift'], 'Swift26.o', 'Swift', extra=checks_off + noauto + overlay_off)
+        sw('EncoreSpan26', ['ios26/Span26.swift'], 'Span26.o', 'Swift',
+           extra=checks_off + noauto + ['-enable-experimental-feature', 'LifetimeDependence'])
+        sw('EncoreStoreKit26', ['ios26/StoreKit26.swift'], 'StoreKit26.o', 'StoreKit', extra=checks_off + noauto + overlay_off)
+        sw('EncoreSmall26', ['ios26/Small26.swift'], 'Small26.o', None, extra=checks_off + noauto)
+        c('ios26/System26.m', arc=True)
+        def enumerated26():
+            plain = work / 'swift-plain'
+            home = plain / 'Swift.swiftmodule'
+            home.mkdir(parents=True, exist_ok=True)
+            patched = 0
+            for iface in (Path(sdk) / 'usr/lib/swift/Swift.swiftmodule').glob('*ios-macabi.swiftinterface'):
+                text, times = re.subn(
+                    r'(?m)^extension Swift(?:\.|::)EnumeratedSequence(?: : Swift(?:\.|::)(?:Bidirectional|RandomAccess)?Collection|\.(?:Swift::)?Index)\b[^\n]*\{(?:\n(?!\}).*)*\n\}$',
+                    '', iface.read_text())
+                if times >= 4:
+                    (home / iface.name).write_text(text)
+                    patched += 1
+            if not patched:
+                raise RuntimeError('SDK Swift.swiftmodule has no ios-macabi swiftinterface with EnumeratedSequence conformances')
+            run(swift + cat + checks_off + noauto + [
+                '-I', plain, '-module-cache-path', plain / 'cache',
+                '-Xfrontend', '-disable-implicit-concurrency-module-import',
+                '-Xfrontend', '-disable-implicit-string-processing-module-import',
+                '-module-name', 'EncoreEnumerated26', '-Xfrontend', '-module-abi-name', '-Xfrontend', 'Swift',
+                '-emit-object', SRC / 'ios26/Enumerated26.swift', '-o', 'Enumerated26.o'])
+            target_platform(work / 'Enumerated26.o')
+        objects.append(work / 'Enumerated26.o')
+        pending.append(compilers.submit(enumerated26))
+
     # ---- other frameworks ---------------------------------------------------------------------------------------
     sw('EncoreVisionSeam', ['frameworks/Vision.swift'], 'Vision.o', 'Vision',
        extra=('-import-objc-header', str(SRC / 'frameworks/VisionBridge.h')))
