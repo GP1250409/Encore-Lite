@@ -6,7 +6,7 @@ on:
       source_run_id:
         description: 'GitHub Actions run ID containing EncoreApps16-ios16-ios26shims artifact'
         required: false
-        default: '52500653039'
+        default: '52511425317'
       upstream_version:
         description: 'Official upstream Encore Lite version on repo.px86.dev'
         required: false
@@ -14,7 +14,7 @@ on:
       suffix:
         description: 'Version suffix appended to upstream version'
         required: false
-        default: '+ios26.1'
+        default: '+ios26.2'
   push:
     branches:
       - ios16-antigravity
@@ -82,14 +82,14 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: EncoreApps16-ios16-ios26shims
-          run-id: ${{ inputs.source_run_id || '52500653039' }}
+          run-id: ${{ inputs.source_run_id || '52511425317' }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: build/mobile
+          path: build/source
 
       - name: Fetch official rootless .deb and repack with EncoreApps16.dylib + encore-patch
         env:
           UPSTREAM_VERSION: ${{ inputs.upstream_version || '0.5.7' }}
-          VERSION_SUFFIX: ${{ inputs.suffix || '+ios26.1' }}
+          VERSION_SUFFIX: ${{ inputs.suffix || '+ios26.2' }}
         run: |
           set -euo pipefail
           mkdir -p build/deb
@@ -98,7 +98,7 @@ jobs:
           OUT="build/deb/dev.px86.encore-lite_${UPSTREAM_VERSION}${VERSION_SUFFIX}_iphoneos-arm64.deb"
           python3 scripts/repack_rootless_deb.py \
             --orig build/deb/orig.deb \
-            --dylib build/mobile/EncoreApps16.dylib \
+            --dylib build/source/mobile/EncoreApps16.dylib \
             --patcher build/tweak/device/iphoneos-arm64/encore-patch \
             --out "$OUT" \
             --suffix "$VERSION_SUFFIX"
@@ -107,6 +107,6 @@ jobs:
       - name: Upload rootless .deb artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Encore-Lite-0.5.7+ios26.1-rootless-deb
+          name: Encore-Lite-0.5.7+ios26.2-rootless-deb
           path: build/deb/dev.px86.encore-lite_*_iphoneos-arm64.deb
           retention-days: 14
