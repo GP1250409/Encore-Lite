@@ -6,7 +6,7 @@ on:
       source_run_id:
         description: 'GitHub Actions run ID containing EncoreApps16-ios16-ios26shims artifact'
         required: false
-        default: '52511425317'
+        default: '52526647913'
       upstream_version:
         description: 'Official upstream Encore Lite version on repo.px86.dev'
         required: false
@@ -14,7 +14,7 @@ on:
       suffix:
         description: 'Version suffix appended to upstream version'
         required: false
-        default: '+ios26.2'
+        default: '+ios26.3'
   push:
     branches:
       - ios16-antigravity
@@ -82,14 +82,14 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: EncoreApps16-ios16-ios26shims
-          run-id: ${{ inputs.source_run_id || '52511425317' }}
+          run-id: ${{ inputs.source_run_id || '52526647913' }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: build/source
 
       - name: Fetch official rootless .deb and repack with EncoreApps16.dylib + encore-patch
         env:
           UPSTREAM_VERSION: ${{ inputs.upstream_version || '0.5.7' }}
-          VERSION_SUFFIX: ${{ inputs.suffix || '+ios26.2' }}
+          VERSION_SUFFIX: ${{ inputs.suffix || '+ios26.3' }}
         run: |
           set -euo pipefail
           mkdir -p build/deb
@@ -107,6 +107,6 @@ jobs:
       - name: Upload rootless .deb artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Encore-Lite-0.5.7+ios26.2-rootless-deb
+          name: Encore-Lite-0.5.7+ios26.3-rootless-deb
           path: build/deb/dev.px86.encore-lite_*_iphoneos-arm64.deb
           retention-days: 14
